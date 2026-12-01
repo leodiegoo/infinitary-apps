@@ -130,7 +130,7 @@ const SECRETS_PAGE: ReadonlySet<CoreInvokeChannel> = new Set<CoreInvokeChannel>(
 const LOCAL_DOOR_NAME = "Infinitary local door";
 
 import { Outbox } from "./outbox";
-import { readStaged, StagedTexts } from "./stagedText";
+import { holdStaged, readRequest } from "./stagedText";
 import { type ActionReads, actionReadsFor, withoutUnreadActions } from "./taskAllow";
 import {
   COMPUTER_READINGS_LIVE,
@@ -285,8 +285,6 @@ type Client = {
   readonly remote: string | undefined;
   /** A phone's catch-up while it goes (`CatchUpWatch`). */
   catchUp?: CatchUpWatch;
-  /** Strings a view sent ahead of a request longer than a frame (`StagedTexts`). */
-  readonly staged: StagedTexts;
   /**
    * As a view, the one that watches a task's browser through it, made at its
    * first request: its pictures go out as `live` frames to it alone.
@@ -911,17 +909,8 @@ export function startConnection(options: ConnectionOptions): HomeConnection {
     };
 
     const answer = async (client: Client, asked: Extract<ClientFrame, { t: "invoke" }>) => {
-      // Read in this home's own spelling, whichever the device wrote, with
-      // each string it sent ahead back in its place.
-      const channelHere = ownChannel(asked.channel);
-      let args = asked.args;
-      let missing: string | undefined;
-      try {
-        args = readStaged(asked, channelHere, client.staged.take(asked.id));
-      } catch (error) {
-        missing = (error as Error).message;
-      }
-      const frame = { ...asked, args, channel: channelHere };
+      // Read in this home's own spelling, whichever the device wrote, with each string sent ahead in place.
+      const { frame, missing } = readRequest(client, asked, ownChannel(asked.channel));
       const reply = (outcome: { ok: true; value: unknown } | { ok: false; error: string }) => {
         let text: string;
         try {
@@ -941,10 +930,7 @@ export function startConnection(options: ConnectionOptions): HomeConnection {
         send(client, text);
         if (client.catchUp?.answered(frame.channel, text)) settleCatchUp(client);
       };
-      if (missing) {
-        reply({ ok: false, error: missing });
-        return;
-      }
+      if (missing) return reply({ ok: false, error: missing });
       if (!CORE_CHANNELS.has(frame.channel)) {
         reply({ ok: false, error: `${frame.channel} is not a request this home answers.` });
         return;
@@ -1057,7 +1043,6 @@ export function startConnection(options: ConnectionOptions): HomeConnection {
         local: viaDoor,
         welcomed: false,
         role: null,
-        staged: new StagedTexts(),
         speaks: "",
         spelling: FIRST_SPELLING,
         appVersion: undefined,
@@ -1177,10 +1162,8 @@ export function startConnection(options: ConnectionOptions): HomeConnection {
         } else if (!client.welcomed) cut(client, CONNECTION_CLOSE.protocol, "hello first");
         else if (frame.t === "leave") leave(client);
         else if (frame.t === "shown") client.catchUp?.shown(frame.ms);
-        // Only a view sends a message in parts; a computer that runs work never does.
-        else if (frame.t === "stage") {
-          if (client.role === "view") client.staged.hold(frame);
-        } else if (frame.t === "result") {
+        else if (frame.t === "stage") holdStaged(client, client.role === "view", frame);
+        else if (frame.t === "result") {
           // The answer to something the home asked; one it did not ask is ignored.
           const waiting = client.asked.get(Number(frame.id));
           if (!waiting) return;
