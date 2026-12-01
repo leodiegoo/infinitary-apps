@@ -34180,6 +34180,34 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
         return `${count} lines`;
     }
   }
+  function composerPicturesBudget(input2) {
+    const max = input2.max;
+    switch (currentLanguage()) {
+      case "ar":
+        return `تحمل الرسالة حتى ${max} ميغابايت من الصور معًا.`;
+      case "de":
+        return `Eine Nachricht nimmt Bilder bis zu ${max} MB zusammen auf.`;
+      case "es":
+        return `Un mensaje lleva hasta ${max} MB de imágenes en total.`;
+      case "fr":
+        return `Un message porte jusqu’à ${max} Mo d’images au total.`;
+      case "ja":
+        return `1 件のメッセージに付けられる画像は合計 ${max} MB までです。`;
+      case "ko":
+        return `메시지 하나에는 사진을 합쳐서 ${max}MB까지 담을 수 있어요.`;
+      case "pt-BR":
+        return `Uma mensagem leva até ${max} MB de imagens no total.`;
+      case "zh-Hans":
+        return `一条消息的图片合计最多 ${max} MB。`;
+      case "zh-Hant":
+        return `一則訊息的圖片合計最多 ${max} MB。`;
+      case "en-XA":
+        return `[Å ɱéššáĝé ţáķéš ûþ ţö ${max} ṀƁ öƒ þîçţûŕéš ţöĝéţĥéŕ. ~~~~~~~~~~~~~~~~]`;
+      case "ar-XB":
+        return `‮A message takes up to ‬${max}‮ MB of pictures together.‬`;
+    }
+    return `A message takes up to ${max} MB of pictures together.`;
+  }
   function composerReplacesLast() {
     switch (currentLanguage()) {
       case "ar":
@@ -129779,6 +129807,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
     composerHintReplaces,
     composerHintSendsAsNew,
     composerLines,
+    composerPicturesBudget,
     composerReplacesLast,
     composerTooLongShorten,
     composerWordsOnly,
@@ -133936,6 +133965,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
     "composerHintReplaces": [],
     "composerHintSendsAsNew": [],
     "composerLines": ["count"],
+    "composerPicturesBudget": ["max"],
     "composerReplacesLast": [],
     "composerTooLongShorten": [],
     "composerWordsOnly": [],
@@ -138328,13 +138358,12 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
     }).optional(),
     messages: array(cardMessageSchema)
   });
-  strictObject({
+  const turnImageSchema = strictObject({
     mimeType: _enum(["image/png", "image/jpeg", "image/gif", "image/webp"]),
     data: string().min(1).max(75e5),
     /** The file's display name, when the picture came from a file; text, never markup. */
     name: string().max(120).optional()
   });
-  const TURN_IMAGES_MAX = 4;
   function settleEffectOf(action) {
     return action.effect?.kind === "settle" ? action.effect : void 0;
   }
@@ -138471,7 +138500,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
   const choiceCarriedRecordSchema = strictObject({
     notes: cardNotesSchema.optional(),
     files: string().max(64 * 1024).optional(),
-    pictures: array(attachmentRefSchema).max(TURN_IMAGES_MAX).optional()
+    pictures: array(attachmentRefSchema).optional()
   });
   const cardActionPayloadSchema = strictObject({
     actionId: string(),
@@ -156361,6 +156390,19 @@ ${startersHtml()}`;
     object({ ok: literal(true), sites: array(privateSiteSchema) }),
     object({ ok: literal(false), text: string() })
   ]);
+  const MESSAGE_PICTURES_MAX_BYTES = 25 * 1024 * 1024;
+  function base64Bytes(data) {
+    const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+    return Math.max(0, Math.floor(data.length * 3 / 4) - padding);
+  }
+  function picturesBytes(images) {
+    return images.reduce((sum, image) => sum + base64Bytes(image.data), 0);
+  }
+  function picturesFit(images) {
+    return picturesBytes(images) <= MESSAGE_PICTURES_MAX_BYTES;
+  }
+  const PICTURE_SET_REFUSAL = `A message takes pictures up to ${MESSAGE_PICTURES_MAX_BYTES / (1024 * 1024)} MB together.`;
+  array(turnImageSchema).refine(picturesFit, { message: PICTURE_SET_REFUSAL });
   const PASTE_FILE_MAX_BYTES = 5 * 1024 * 1024;
   const PASTE_FILES_MAX = 4;
   array(
